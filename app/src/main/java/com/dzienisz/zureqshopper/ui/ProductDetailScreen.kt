@@ -104,11 +104,7 @@ fun ProductDetailScreen(app: AppModel, initial: Product, onBack: () -> Unit) {
         loading = true
         loadError = null
         try {
-            val live = app.call(
-                "get_product",
-                JsonObject(mapOf("shopId" to JsonPrimitive(product.shopId), "sku" to JsonPrimitive(product.sku))),
-                ProductDetails.serializer(),
-            )
+            val live = app.details(product)
             val (applied, previous) = applyLiveDetails(product, live)
             app.watchlist.record(applied)
             product = applied

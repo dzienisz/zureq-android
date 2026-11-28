@@ -7,6 +7,8 @@ import com.dzienisz.zureqshopper.api.HttpTransport
 import com.dzienisz.zureqshopper.api.Market
 import com.dzienisz.zureqshopper.api.MarketsResponse
 import com.dzienisz.zureqshopper.api.OkHttpTransport
+import com.dzienisz.zureqshopper.api.Product
+import com.dzienisz.zureqshopper.api.ProductDetails
 import com.dzienisz.zureqshopper.api.Usage
 import com.dzienisz.zureqshopper.api.ZureqClient
 import com.dzienisz.zureqshopper.api.ZureqException
@@ -23,8 +25,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 sealed interface SignIn {
     data object Idle : SignIn
@@ -50,7 +54,17 @@ class AppModel(
         val sessionCredits: Double = 0.0,
         val markets: List<Market> = emptyList(),
         val history: List<String> = emptyList(),
-    )
+        /** Ids of products get_product could not find, oldest first; search results leave them out. */
+        val missingProducts: Map<String, Long> = emptyMap(),
+    ) {
+        /** Search rows worth showing: they have a picture and get_product has not reported them missing. */
+        fun shown(products: List<Product>, now: Long = System.currentTimeMillis()): List<Product> {
+            return products.filter { product ->
+                val missedAt = missingProducts[product.id]
+                !product.imageUrl.isNullOrBlank() && (missedAt == null || now - missedAt >= MISSING_PRODUCTS_LIFETIME_MS)
+            }
+        }
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -67,6 +81,7 @@ class AppModel(
             hasKey = storedKey || signedIn,
             usesZureqSignIn = signedIn && !storedKey,
             history = prefs.getString(HISTORY_KEY, null)?.let { decodeList(it) } ?: emptyList(),
+            missingProducts = prefs.getString(MISSING_PRODUCTS_KEY, null)?.let { decodeMissing(it) } ?: emptyMap(),
         )
         // A loopback callback can't arrive after process death (nothing listens any more), so only a scheme redirect is resumable.
         val pending = secrets.read(PENDING_SIGN_IN_ACCOUNT)?.let { ZureqAuth.decodeRequest(it) }
@@ -183,6 +198,33 @@ class AppModel(
             .apply()
     }
 
+    fun markMissing(product: Product, now: Long = System.currentTimeMillis()) {
+        val fresh = _state.value.missingProducts.filterValues { now - it < MISSING_PRODUCTS_LIFETIME_MS } + (product.id to now)
+        saveMissing(fresh.entries.sortedByDescending { it.value }.take(MISSING_PRODUCTS_LIMIT).associate { it.key to it.value })
+    }
+
+    fun unmarkMissing(product: Product) {
+        if (product.id !in _state.value.missingProducts) return
+        saveMissing(_state.value.missingProducts - product.id)
+    }
+
+    private fun saveMissing(missing: Map<String, Long>) {
+        _state.update { it.copy(missingProducts = missing) }
+        prefs.edit().putString(MISSING_PRODUCTS_KEY, ZureqClient.json.encodeToString(missingSerializer, missing)).apply()
+    }
+
+    /** Runs a get_product lookup and keeps the missing-products list in step with its answer. */
+    suspend fun details(product: Product): ProductDetails = try {
+        call(
+            "get_product",
+            JsonObject(mapOf("shopId" to JsonPrimitive(product.shopId), "sku" to JsonPrimitive(product.sku))),
+            ProductDetails.serializer(),
+        ).also { unmarkMissing(product) }
+    } catch (e: ZureqException) {
+        if (e.isMissingProduct) markMissing(product)
+        throw e
+    }
+
     fun addHistory(query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
@@ -222,6 +264,9 @@ class AppModel(
         return runCatching { ZureqClient.json.decodeFromString(ListSerializer(Market.serializer()), data) }.getOrNull()
     }
 
+    private fun decodeMissing(text: String): Map<String, Long>? =
+        runCatching { ZureqClient.json.decodeFromString(missingSerializer, text) }.getOrNull()
+
     private fun decodeList(text: String): List<String>? =
         runCatching { ZureqClient.json.decodeFromString(ListSerializer(String.serializer()), text) }.getOrNull()
 
@@ -242,6 +287,11 @@ class AppModel(
         const val API_KEY_ACCOUNT = "zureqApiKey"
         const val PENDING_SIGN_IN_ACCOUNT = "zureqOAuthPending"
         private const val HISTORY_KEY = "zureqHistory"
+        private const val MISSING_PRODUCTS_KEY = "zureqMissingProducts"
+        private const val MISSING_PRODUCTS_LIMIT = 500
+        /** A shop or the index can bring a product back, so a miss is only trusted for a week. */
+        const val MISSING_PRODUCTS_LIFETIME_MS = 7L * 24 * 60 * 60 * 1000
+        private val missingSerializer = MapSerializer(String.serializer(), Long.serializer())
         private const val MARKETS_CACHE_KEY = "zureqMarketsCache"
         private const val MARKETS_SAVED_AT_KEY = "zureqMarketsSavedAt"
         private const val MARKETS_CACHE_TTL_MS = 24L * 60 * 60 * 1000

@@ -13,6 +13,9 @@ class ZureqException(val code: Code, val serverMessage: String? = null) : Except
     /** Errors that will fail every following call too, so batch work should stop. */
     val stopsBatch: Boolean get() = code in setOf(Code.NO_KEY, Code.SIGN_IN_ENDED, Code.BAD_KEY, Code.CREDITS_EXHAUSTED)
 
+    /** get_product answers "<shop> has no product with sku <sku>" for search rows the shop no longer has. */
+    val isMissingProduct: Boolean get() = code == Code.API_ERROR && "no product with sku" in serverMessage.orEmpty().lowercase()
+
     /** Per docs.zureq.io: retry once on rate limits, 503/-32603, shop timeouts and "temporarily unavailable". */
     val isRetryable: Boolean
         get() = when (code) {

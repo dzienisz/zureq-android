@@ -74,11 +74,7 @@ fun ShoppingListScreen(app: AppModel) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { app.loadMarkets() }
 
-    suspend fun fetchDetails(product: Product): ProductDetails = app.call(
-        "get_product",
-        JsonObject(mapOf("shopId" to JsonPrimitive(product.shopId), "sku" to JsonPrimitive(product.sku))),
-        ProductDetails.serializer(),
-    )
+    suspend fun fetchDetails(product: Product): ProductDetails = app.details(product)
 
     fun search() = scope.launch {
         val location = Location.arguments(state.market)
@@ -90,7 +86,9 @@ fun ShoppingListScreen(app: AppModel) {
                     "limit" to JsonPrimitive(ShoppingList.CANDIDATES_PER_ITEM),
                 ) + location,
             )
-            SearchResult.from(app.call("search_products", args, SearchResult.dtoSerializer()) { SearchResult.from(it).products.size }).products
+            app.state.value.shown(
+                SearchResult.from(app.call("search_products", args, SearchResult.dtoSerializer()) { SearchResult.from(it).products.size }).products,
+            )
         }
     }
 
