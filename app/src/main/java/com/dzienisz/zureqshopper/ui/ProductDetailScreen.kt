@@ -59,6 +59,7 @@ import com.dzienisz.zureqshopper.api.Freshness
 import com.dzienisz.zureqshopper.api.PriceFormat
 import com.dzienisz.zureqshopper.api.Product
 import com.dzienisz.zureqshopper.api.ProductDetails
+import com.dzienisz.zureqshopper.api.ZureqException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -116,6 +117,7 @@ fun ProductDetailScreen(app: AppModel, initial: Product, onBack: () -> Unit) {
             details = live
             live.variants?.singleOrNull()?.let { variantSku = it.sku }
         } catch (e: Exception) {
+            if ((e as? ZureqException)?.isMissingProduct == true) app.markMissing(product)
             loadError = e
         } finally {
             loading = false

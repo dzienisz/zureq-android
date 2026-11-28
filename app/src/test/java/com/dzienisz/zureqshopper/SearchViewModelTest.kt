@@ -6,6 +6,7 @@ import com.dzienisz.zureqshopper.api.CheckoutLink
 import com.dzienisz.zureqshopper.api.Product
 import com.dzienisz.zureqshopper.ui.applyLiveDetails
 import com.dzienisz.zureqshopper.api.ProductDetails
+import com.dzienisz.zureqshopper.api.ZureqException
 import com.dzienisz.zureqshopper.data.InMemorySecretStore
 import com.dzienisz.zureqshopper.ui.SearchViewModel
 import com.dzienisz.zureqshopper.ui.SearchViewModel.Phase
@@ -36,7 +37,7 @@ class SearchViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun results(vararg names: String): HttpResponse {
-        val rows = names.mapIndexed { i, name -> """{"shopId":"a-pl","sku":"$i","name":"$name","price":10,"currency":"PLN"}""" }
+        val rows = names.mapIndexed { i, name -> """{"shopId":"a-pl","sku":"$i","name":"$name","price":10,"currency":"PLN","imageUrl":"https://a.pl/$i.jpg"}""" }
         return HttpResponse(200, """{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"products":[${rows.joinToString(",")}]}}}""")
     }
 
@@ -50,6 +51,42 @@ class SearchViewModelTest {
 
     private fun product(sku: String, price: Double?, currency: String? = "PLN") =
         Product(shopId = "a-pl", sku = sku, name = sku, price = price, currency = currency)
+
+    @Test
+    fun rowsWithoutAPictureAreLeftOut() {
+        val body = """{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"products":[{"shopId":"a-pl","sku":"1","name":"Tea","price":10,"imageUrl":"https://a.pl/1.jpg"},{"shopId":"a-pl","sku":"2","name":"Bare tea","price":9},{"shopId":"a-pl","sku":"3","name":"Blank tea","price":8,"imageUrl":""}]}}}"""
+        val model = SearchViewModel(app(FakeTransport(ArrayDeque(listOf({ HttpResponse(200, body) })))), null)
+
+        model.search("tea")
+
+        assertEquals(listOf("1"), model.state.value.products.map { it.sku })
+        assertEquals(Phase.Results, model.state.value.phase)
+    }
+
+    @Test
+    fun productsReportedMissingStayOutOfLaterSearches() {
+        val prefs = FakePrefs()
+        val secrets = InMemorySecretStore().apply { write("zmcp_test", "zureqApiKey") }
+        val transport = FakeTransport(ArrayDeque(listOf({ results("Tea", "Gone tea") }, { results("Tea", "Gone tea") })))
+        val app = AppModel(secrets, prefs, transport)
+        val model = SearchViewModel(app, null)
+
+        model.search("tea")
+        assertEquals(2, model.state.value.products.size)
+        app.markMissing(model.state.value.products[1])
+        assertEquals(listOf("Tea"), app.state.value.shown(model.state.value.products).map { it.name })
+
+        val relaunched = SearchViewModel(AppModel(secrets, prefs, transport), null)
+        relaunched.search("tea")
+        assertEquals(listOf("Tea"), relaunched.state.value.products.map { it.name })
+    }
+
+    @Test
+    fun onlyNoProductWithSkuCountsAsMissing() {
+        assertTrue(ZureqException(ZureqException.Code.API_ERROR, "Shop \"a-pl\" has no product with sku \"7\".").isMissingProduct)
+        assertFalse(ZureqException(ZureqException.Code.API_ERROR, "The shop did not answer in time.").isMissingProduct)
+        assertFalse(ZureqException(ZureqException.Code.NETWORK_ERROR, "has no product with sku").isMissingProduct)
+    }
 
     @Test
     fun failedLoadMoreKeepsTheRowsOnScreen() {

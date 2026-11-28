@@ -158,7 +158,7 @@ fun SearchScreen(app: AppModel, model: SearchViewModel, onOpenProduct: (Product)
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.sortedProducts, key = { it.id }) { product ->
+                    items(appState.shown(state.sortedProducts), key = { it.id }) { product ->
                         ProductRow(product, onClick = { onOpenProduct(product) })
                     }
                     if (state.sort != SearchViewModel.Sort.Relevance && state.hasMixedCurrencies) {

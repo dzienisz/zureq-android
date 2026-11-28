@@ -90,7 +90,9 @@ fun ShoppingListScreen(app: AppModel) {
                     "limit" to JsonPrimitive(ShoppingList.CANDIDATES_PER_ITEM),
                 ) + location,
             )
-            SearchResult.from(app.call("search_products", args, SearchResult.dtoSerializer()) { SearchResult.from(it).products.size }).products
+            app.state.value.shown(
+                SearchResult.from(app.call("search_products", args, SearchResult.dtoSerializer()) { SearchResult.from(it).products.size }).products,
+            )
         }
     }
 

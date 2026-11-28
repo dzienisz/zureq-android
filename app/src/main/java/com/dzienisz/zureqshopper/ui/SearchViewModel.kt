@@ -40,6 +40,8 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
         val inPostPayOnly: Boolean = false,
         val phase: Phase = Phase.Idle,
         val products: List<Product> = emptyList(),
+        /** Rows the last answer had before rows without a picture and missing products were left out. */
+        val receivedCount: Int = 0,
         val note: String? = null,
         val searchedQuery: String = "",
         /** search_products returns at most 50 rows; the first page asks for 20 and "Show more" re-runs the query for 50. */
@@ -53,7 +55,7 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
         /** True when the results mix currencies, so prices only compare within one currency. */
         val hasMixedCurrencies: Boolean get() = products.mapNotNull { it.currency }.distinct().size > 1
         val hasFilters: Boolean get() = maxPrice.isNotEmpty() || !inStockOnly || inPostPayOnly
-        val canLoadMore: Boolean get() = phase == Phase.Results && !isLoadingMore && products.size >= limit && limit < MAX_LIMIT
+        val canLoadMore: Boolean get() = phase == Phase.Results && !isLoadingMore && receivedCount >= limit && limit < MAX_LIMIT
     }
 
     enum class Sort { Relevance, PriceLowToHigh, PriceHighToLow }
@@ -89,7 +91,7 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
         val request = ++generation
         _state.update {
             it.copy(
-                query = text, searchedQuery = text, products = emptyList(), note = null, limit = FIRST_PAGE,
+                query = text, searchedQuery = text, products = emptyList(), receivedCount = 0, note = null, limit = FIRST_PAGE,
                 isLoadingMore = false, loadMoreError = null, phase = Phase.Loading,
             )
         }
@@ -101,8 +103,12 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
                 )
                 if (request != generation) return@launch
                 app.addHistory(text)
+                val shown = app.state.value.shown(tagged(result.products, args))
                 _state.update {
-                    it.copy(products = tagged(result.products, args), note = result.note, phase = if (result.products.isEmpty()) Phase.Empty else Phase.Results)
+                    it.copy(
+                        products = shown, receivedCount = result.products.size, note = result.note,
+                        phase = if (shown.isEmpty()) Phase.Empty else Phase.Results,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -125,8 +131,10 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
                     app.call("search_products", args, SearchResult.dtoSerializer()) { SearchResult.from(it).products.size },
                 )
                 if (request != generation) return@launch
+                val more = app.state.value.shown(tagged(result.products, args))
                 _state.update {
-                    it.copy(products = tagged(result.products, args).ifEmpty { it.products }, note = result.note, isLoadingMore = false)
+                    if (more.isEmpty()) it.copy(note = result.note, isLoadingMore = false)
+                    else it.copy(products = more, receivedCount = result.products.size, note = result.note, isLoadingMore = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -139,7 +147,7 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
     fun reset() {
         generation++
         _state.update {
-            it.copy(products = emptyList(), note = null, limit = FIRST_PAGE, isLoadingMore = false, loadMoreError = null, phase = Phase.Idle)
+            it.copy(products = emptyList(), receivedCount = 0, note = null, limit = FIRST_PAGE, isLoadingMore = false, loadMoreError = null, phase = Phase.Idle)
         }
     }
 

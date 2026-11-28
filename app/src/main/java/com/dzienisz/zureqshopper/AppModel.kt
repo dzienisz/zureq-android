@@ -7,6 +7,7 @@ import com.dzienisz.zureqshopper.api.HttpTransport
 import com.dzienisz.zureqshopper.api.Market
 import com.dzienisz.zureqshopper.api.MarketsResponse
 import com.dzienisz.zureqshopper.api.OkHttpTransport
+import com.dzienisz.zureqshopper.api.Product
 import com.dzienisz.zureqshopper.api.Usage
 import com.dzienisz.zureqshopper.api.ZureqClient
 import com.dzienisz.zureqshopper.api.ZureqException
@@ -50,7 +51,15 @@ class AppModel(
         val sessionCredits: Double = 0.0,
         val markets: List<Market> = emptyList(),
         val history: List<String> = emptyList(),
-    )
+        /** Ids of products get_product could not find, oldest first; search results leave them out. */
+        val missingProducts: List<String> = emptyList(),
+    ) {
+        /** Search rows worth showing: they have a picture and get_product has not reported them missing. */
+        fun shown(products: List<Product>): List<Product> {
+            val missing = missingProducts.toSet()
+            return products.filter { !it.imageUrl.isNullOrBlank() && it.id !in missing }
+        }
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -67,6 +76,7 @@ class AppModel(
             hasKey = storedKey || signedIn,
             usesZureqSignIn = signedIn && !storedKey,
             history = prefs.getString(HISTORY_KEY, null)?.let { decodeList(it) } ?: emptyList(),
+            missingProducts = prefs.getString(MISSING_PRODUCTS_KEY, null)?.let { decodeList(it) } ?: emptyList(),
         )
         // A loopback callback can't arrive after process death (nothing listens any more), so only a scheme redirect is resumable.
         val pending = secrets.read(PENDING_SIGN_IN_ACCOUNT)?.let { ZureqAuth.decodeRequest(it) }
@@ -183,6 +193,13 @@ class AppModel(
             .apply()
     }
 
+    fun markMissing(product: Product) {
+        if (product.id in _state.value.missingProducts) return
+        val missing = (_state.value.missingProducts + product.id).takeLast(MISSING_PRODUCTS_LIMIT)
+        _state.update { it.copy(missingProducts = missing) }
+        prefs.edit().putString(MISSING_PRODUCTS_KEY, ZureqClient.json.encodeToString(ListSerializer(String.serializer()), missing)).apply()
+    }
+
     fun addHistory(query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
@@ -242,6 +259,8 @@ class AppModel(
         const val API_KEY_ACCOUNT = "zureqApiKey"
         const val PENDING_SIGN_IN_ACCOUNT = "zureqOAuthPending"
         private const val HISTORY_KEY = "zureqHistory"
+        private const val MISSING_PRODUCTS_KEY = "zureqMissingProducts"
+        private const val MISSING_PRODUCTS_LIMIT = 500
         private const val MARKETS_CACHE_KEY = "zureqMarketsCache"
         private const val MARKETS_SAVED_AT_KEY = "zureqMarketsSavedAt"
         private const val MARKETS_CACHE_TTL_MS = 24L * 60 * 60 * 1000
