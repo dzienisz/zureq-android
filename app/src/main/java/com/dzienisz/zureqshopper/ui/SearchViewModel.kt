@@ -107,7 +107,8 @@ class SearchViewModel(private val app: AppModel, private val prefs: SharedPrefer
                 _state.update {
                     it.copy(
                         products = shown, receivedCount = result.products.size, note = result.note,
-                        phase = if (shown.isEmpty()) Phase.Empty else Phase.Results,
+                        // A full page whose rows were all left out still offers "Show more".
+                        phase = if (shown.isEmpty() && result.products.size < it.limit) Phase.Empty else Phase.Results,
                     )
                 }
             } catch (e: CancellationException) {
