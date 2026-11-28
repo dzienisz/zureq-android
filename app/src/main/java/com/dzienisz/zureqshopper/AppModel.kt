@@ -8,6 +8,7 @@ import com.dzienisz.zureqshopper.api.Market
 import com.dzienisz.zureqshopper.api.MarketsResponse
 import com.dzienisz.zureqshopper.api.OkHttpTransport
 import com.dzienisz.zureqshopper.api.Product
+import com.dzienisz.zureqshopper.api.ProductDetails
 import com.dzienisz.zureqshopper.api.Usage
 import com.dzienisz.zureqshopper.api.ZureqClient
 import com.dzienisz.zureqshopper.api.ZureqException
@@ -26,6 +27,7 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 sealed interface SignIn {
     data object Idle : SignIn
@@ -198,6 +200,25 @@ class AppModel(
         val missing = (_state.value.missingProducts + product.id).takeLast(MISSING_PRODUCTS_LIMIT)
         _state.update { it.copy(missingProducts = missing) }
         prefs.edit().putString(MISSING_PRODUCTS_KEY, ZureqClient.json.encodeToString(ListSerializer(String.serializer()), missing)).apply()
+    }
+
+    fun unmarkMissing(product: Product) {
+        if (product.id !in _state.value.missingProducts) return
+        val missing = _state.value.missingProducts - product.id
+        _state.update { it.copy(missingProducts = missing) }
+        prefs.edit().putString(MISSING_PRODUCTS_KEY, ZureqClient.json.encodeToString(ListSerializer(String.serializer()), missing)).apply()
+    }
+
+    /** Runs a get_product lookup and keeps the missing-products list in step with its answer. */
+    suspend fun details(product: Product): ProductDetails = try {
+        call(
+            "get_product",
+            JsonObject(mapOf("shopId" to JsonPrimitive(product.shopId), "sku" to JsonPrimitive(product.sku))),
+            ProductDetails.serializer(),
+        ).also { unmarkMissing(product) }
+    } catch (e: ZureqException) {
+        if (e.isMissingProduct) markMissing(product)
+        throw e
     }
 
     fun addHistory(query: String) {

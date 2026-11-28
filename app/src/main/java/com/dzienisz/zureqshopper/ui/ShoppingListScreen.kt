@@ -74,11 +74,7 @@ fun ShoppingListScreen(app: AppModel) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { app.loadMarkets() }
 
-    suspend fun fetchDetails(product: Product): ProductDetails = app.call(
-        "get_product",
-        JsonObject(mapOf("shopId" to JsonPrimitive(product.shopId), "sku" to JsonPrimitive(product.sku))),
-        ProductDetails.serializer(),
-    )
+    suspend fun fetchDetails(product: Product): ProductDetails = app.details(product)
 
     fun search() = scope.launch {
         val location = Location.arguments(state.market)
