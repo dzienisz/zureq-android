@@ -82,6 +82,23 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun productsReportedMissingComeBackAfterAWeek() {
+        val secrets = InMemorySecretStore().apply { write("zmcp_test", "zureqApiKey") }
+        val app = AppModel(secrets, FakePrefs(), FakeTransport(ArrayDeque(listOf({ results("Tea", "Gone tea") }))))
+        val model = SearchViewModel(app, null)
+        model.search("tea")
+        val products = model.state.value.products
+        val day = 24L * 60 * 60 * 1000
+        app.markMissing(products[1], now = 0)
+
+        assertEquals(listOf("Tea"), app.state.value.shown(products, now = 6 * day).map { it.name })
+        assertEquals(listOf("Tea", "Gone tea"), app.state.value.shown(products, now = 7 * day).map { it.name })
+
+        app.markMissing(products[0], now = 8 * day)
+        assertEquals(setOf(products[0].id), app.state.value.missingProducts.keys)
+    }
+
+    @Test
     fun onlyNoProductWithSkuCountsAsMissing() {
         assertTrue(ZureqException(ZureqException.Code.API_ERROR, "Shop \"a-pl\" has no product with sku \"7\".").isMissingProduct)
         assertFalse(ZureqException(ZureqException.Code.API_ERROR, "The shop did not answer in time.").isMissingProduct)
